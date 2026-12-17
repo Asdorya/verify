@@ -1,1 +1,1 @@
-SELECT * FROM v_product_cost WHERE id=1;
+SELECT order_id, status, price FROM deliveries WHERE order_id = 28;

@@ -13,6 +13,9 @@ if(args.Contains("--query"))
     catch(MySqlException e){Console.Error.WriteLine("Ошибка SQL: "+e.Message);Environment.ExitCode=1;}
     return;
 }
+// Добавляет таблицу доставки в уже заполненную базу без удаления данных.
+try{using var m=Database.Open(true);Database.Script(m,"delivery.sql");}
+catch(MySqlException e){Console.Error.WriteLine("Не удалось подготовить таблицу доставки: "+e.Message);}
 var builder=WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls(Environment.GetEnvironmentVariable("PP05_URL")??"http://127.0.0.1:5055");
 builder.Services.AddDistributedMemoryCache();
@@ -60,15 +63,38 @@ app.MapPost("/api/logout",(HttpContext h)=>{h.Session.Clear();return Results.Ok(
 app.MapGet("/api/me",(HttpContext h)=>
 {var id=Actor(h);if(id is null)return Denied();using var c=Database.Open();return Results.Json(Database.Rows(c,"SELECT id,login,full_name,role FROM users WHERE id=@id",("@id",id))[0]);});
 app.MapGet("/api/catalog",(HttpContext h)=>
-{if(Actor(h) is null)return Denied();using var c=Database.Open();return Results.Json(new {products=Database.Rows(c,"SELECT * FROM v_product_cost"),customers=Database.Rows(c,"SELECT id,name FROM customers ORDER BY id"),materials=Database.Rows(c,"SELECT * FROM materials"),operations=Database.Rows(c,"SELECT * FROM operations")});});
+{if(Actor(h) is null)return Denied();using var c=Database.Open();return Results.Json(new {products=Database.Rows(c,"SELECT * FROM v_product_cost"),customers=Database.Rows(c,"SELECT id,name,address FROM customers ORDER BY id"),materials=Database.Rows(c,"SELECT * FROM materials"),operations=Database.Rows(c,"SELECT * FROM operations")});});
 app.MapGet("/api/orders",(HttpContext h)=>
-{var id=Actor(h);if(id is null)return Denied();using var c=Database.Open();return Results.Json(Database.Rows(c,"SELECT v.* FROM v_order_cost v JOIN orders o ON o.id=v.id WHERE o.created_by=@id ORDER BY v.id",("@id",id)));});
+{var id=Actor(h);if(id is null)return Denied();using var c=Database.Open();return Results.Json(Database.Rows(c,"SELECT v.*,d.status delivery_status,d.price delivery_price FROM v_order_cost v JOIN orders o ON o.id=v.id LEFT JOIN deliveries d ON d.order_id=v.id WHERE o.created_by=@id ORDER BY v.id",("@id",id)));});
 app.MapPost("/api/orders",(HttpContext h,OrderInput input)=>
-{var id=Actor(h);if(id is null)return Denied();using var c=Database.Open();var rows=Database.Rows(c,"CALL sp_create_order(@c,@a,@p,@q)",("@c",input.Customer), ("@a",id),("@p",input.Product),("@q",input.Quantity));return Results.Json(rows[0]);});
+{var id=Actor(h);if(id is null)return Denied();using var c=Database.Open();if(input.Delivery is not null)return Results.Json(new {id=Delivery.CreateOrder(c,input.Customer,id.Value,input.Product,input.Quantity,input.Delivery)});var rows=Database.Rows(c,"CALL sp_create_order(@c,@a,@p,@q)",("@c",input.Customer), ("@a",id),("@p",input.Product),("@q",input.Quantity));return Results.Json(rows[0]);});
 app.MapGet("/api/orders/{id:int}/cost",(HttpContext h,int id)=>
 {var actor=Actor(h);if(actor is null)return Denied();using var c=Database.Open();if(Database.Rows(c,"SELECT id FROM orders WHERE id=@id AND created_by=@u",("@id",id),("@u",actor)).Count==0)return Denied();return Results.Json(new {total=Calculations.OrderTotal(c,id)});});
 app.MapPut("/api/orders/{id:int}",(HttpContext h,int id,StatusInput input)=>
 {var actor=Actor(h);if(actor is null)return Denied();using var c=Database.Open();if(Database.Rows(c,"SELECT id FROM orders WHERE id=@id AND created_by=@u",("@id",id),("@u",actor)).Count==0)return Denied();if(input.Status is not ("Новый" or "В производстве" or "Завершён"))throw new ArgumentException("Выбрать статус из списка.");Database.Exec(c,"CALL sp_change_status(@id,@s)",("@id",id),("@s",input.Status));return Results.Ok(new {message="Статус сохранён; переход записан триггером."});});
+app.MapPost("/api/delivery/quote",(HttpContext h,DeliveryInput input)=>Actor(h) is null?Denied():Results.Json(Delivery.Calculate(input)));
+bool Owns(MySqlConnection c,int order,int? user)=>Database.Rows(c,"SELECT id FROM orders WHERE id=@id AND created_by=@u",("@id",order),("@u",user)).Count>0;
+app.MapGet("/api/orders/{id:int}/details",(HttpContext h,int id)=>
+{
+    var actor=Actor(h);if(actor is null)return Denied();using var c=Database.Open();if(!Owns(c,id,actor))return Denied();
+    var order=Database.Rows(c,"SELECT v.*,o.created_at FROM v_order_cost v JOIN orders o ON o.id=v.id WHERE v.id=@id",("@id",id))[0];
+    var lines=Database.Rows(c,"SELECT p.name,l.quantity FROM order_lines l JOIN products p ON p.id=l.product_id WHERE l.order_id=@id",("@id",id));
+    var delivery=Database.Rows(c,"SELECT * FROM deliveries WHERE order_id=@id",("@id",id)).FirstOrDefault();
+    return Results.Json(new {order,lines,delivery});
+});
+app.MapPut("/api/orders/{id:int}/delivery",(HttpContext h,int id,StatusInput input)=>
+{
+    var actor=Actor(h);if(actor is null)return Denied();using var c=Database.Open();if(!Owns(c,id,actor))return Denied();
+    if(!Delivery.Statuses.Contains(input.Status))throw new ArgumentException("Выбрать статус доставки из списка.");
+    if(!Delivery.SetStatus(c,id,input.Status))throw new ArgumentException("Статус доставленной, отменённой или отсутствующей доставки изменить нельзя.");
+    return Results.Ok(new {message="Статус доставки: "+input.Status+"."});
+});
+app.MapPost("/api/orders/{id:int}/delivery/cancel",(HttpContext h,int id)=>
+{
+    var actor=Actor(h);if(actor is null)return Denied();using var c=Database.Open();if(!Owns(c,id,actor))return Denied();
+    if(!Delivery.SetStatus(c,id,Delivery.Cancelled))throw new ArgumentException("Эту доставку отменить нельзя: она уже доставлена, отменена или отсутствует.");
+    return Results.Ok(new {message="Доставка отменена."});
+});
 app.MapDelete("/api/orders/{id:int}",(HttpContext h,int id)=>
 {var actor=Actor(h);if(actor is null)return Denied();using var c=Database.Open();Database.Exec(c,"DELETE FROM orders WHERE id=@id AND created_by=@u AND status='Новый'",("@id",id),("@u",actor));return Results.Ok(new {message="Удалён собственный новый заказ, если он найден. Завершённые заказы сохраняются."});});
 app.MapGet("/api/users",(HttpContext h)=>
@@ -80,5 +106,5 @@ app.MapPut("/api/users/{id:int}",(HttpContext h,int id,UserInput input)=>
 app.MapPost("/api/users/{id:int}/unblock",(HttpContext h,int id)=>
 {if(Actor(h,true) is null)return Denied();using var c=Database.Open();Database.Exec(c,"CALL sp_unblock(@id)",("@id",id));return Results.Ok(new {message="Блокировка снята, ошибок подряд: 0."});});
 app.Run();
-public record OrderInput(string Customer,int Product,int Quantity);
+public record OrderInput(string Customer,int Product,int Quantity,DeliveryInput? Delivery=null);
 public record StatusInput(string Status);

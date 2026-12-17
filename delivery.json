@@ -1,0 +1,7 @@
+[
+  {"name":"Курьер на легковом автомобиле","maxWeight":30,"length":1.0,"width":0.6,"height":0.5,"basePrice":350,"perKm":22,"kmPerDay":300,"extraDays":0,"minDistance":0,"maxDistance":100},
+  {"name":"Фургон 1,5 т (ГАЗель)","maxWeight":1500,"length":3.0,"width":2.0,"height":1.8,"basePrice":1500,"perKm":45,"kmPerDay":500,"extraDays":0,"minDistance":0,"maxDistance":10000},
+  {"name":"Грузовик 5 т","maxWeight":5000,"length":6.0,"width":2.4,"height":2.4,"basePrice":3500,"perKm":70,"kmPerDay":500,"extraDays":0,"minDistance":0,"maxDistance":10000},
+  {"name":"Фура 20 т","maxWeight":20000,"length":13.6,"width":2.45,"height":2.6,"basePrice":8000,"perKm":95,"kmPerDay":600,"extraDays":0,"minDistance":0,"maxDistance":10000},
+  {"name":"Железнодорожная перевозка","maxWeight":60000,"length":13.0,"width":2.8,"height":2.7,"basePrice":15000,"perKm":40,"kmPerDay":400,"extraDays":2,"minDistance":500,"maxDistance":10000}
+]

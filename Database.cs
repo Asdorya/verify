@@ -43,6 +43,7 @@ public static class Database
         {server.Open();Exec(server,$"CREATE DATABASE IF NOT EXISTS `{Name}` CHARACTER SET utf8mb4");}
         using var c=Open(true);
         Script(c,"schema.sql");
+        Script(c,"delivery.sql");
         if(Rows(c,"SELECT id FROM products LIMIT 1").Count>0)throw new Exception("База уже заполнена. Инициализация отменена; для продолжения использовать dotnet run.");
         using var tx=c.BeginTransaction();
         try
