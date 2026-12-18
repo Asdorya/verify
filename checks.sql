@@ -1,1 +1,1 @@
-SELECT order_id, status, price FROM deliveries WHERE order_id = 28;
+SELECT COUNT(*) count FROM orders WHERE id=1;
